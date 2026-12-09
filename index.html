@@ -3158,6 +3158,28 @@
                     }, { threshold: 0.35 });
                     io.observe(stage);
                 }
+
+                /* ---------- auto-advance: Wedding <-> Reception move by themselves ----------
+                   runs only while the section is on screen, and backs off for a few
+                   seconds whenever a guest swipes, taps or uses the keys */
+                var AUTO_MS = 3800, PAUSE_MS = 7000;
+                var onScreen = false, lastTouch = 0;
+                function touched() { lastTouch = Date.now(); }
+                ['pointerdown', 'touchstart', 'mousedown', 'keydown', 'wheel'].forEach(function(evt) {
+                    stage.addEventListener(evt, touched, { passive: true });
+                });
+                [prevBtn, nextBtn].forEach(function(b) { if (b) b.addEventListener('click', touched); });
+                dots.addEventListener('click', touched);
+                if ('IntersectionObserver' in window) {
+                    new IntersectionObserver(function(entries) { onScreen = entries[0].isIntersecting; }, { threshold: 0.4 }).observe(stage);
+                } else { onScreen = true; }
+                if (!reduceMotion) {
+                    setInterval(function() {
+                        if (!onScreen || dragging || document.hidden) return;
+                        if (Date.now() - lastTouch < PAUSE_MS) return;
+                        go(1);
+                    }, AUTO_MS);
+                }
             })();
         </script>
 
