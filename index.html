@@ -705,8 +705,15 @@
 
                     /* 3. Start the film and the music together. */
                     var vp = video.play();
+                    /* Low Power Mode / data saver can refuse to play the film: then
+                       skip straight to the invitation instead of leaving the guest
+                       on the envelope */
                     if (vp && vp.catch)
-                        vp.catch(function() {});
+                        vp.catch(function() { video.dataset.fading = '1'; endSequence(); });
+                    /* and if it stalls for any other reason, never wait more than 12s */
+                    setTimeout(function() {
+                        if (!video.dataset.fading) { video.dataset.fading = '1'; endSequence(); }
+                    }, 12000);
 
                     audio.volume = 1;
                     var ap = audio.play();
@@ -777,7 +784,8 @@
 
                 // Tap/click envelope to begin
                 overlay.addEventListener('click', startVideo);
-                overlay.addEventListener('touchstart', startVideo, {
+                /* touchend (not touchstart) so iOS counts it as a real tap for media playback */
+                overlay.addEventListener('touchend', startVideo, {
                     passive: true
                 });
 
@@ -812,7 +820,7 @@
         <!-- ==================== HERO ==================== -->
         <section id="ssHero">
             <div class="ss-el ss-hero-video">
-                <video id="ssHeroVideo" autoplay muted loop playsinline webkit-playsinline preload="auto" disablepictureinpicture disableremoteplayback>
+                <video id="ssHeroVideo" poster="/image/hero-poster.jpg" autoplay muted loop playsinline webkit-playsinline preload="auto" disablepictureinpicture disableremoteplayback>
                     <source src="/video/hero-bg.mp4" type="video/mp4">Your browser does not support the video tag.
                 </video>
             </div>
@@ -1003,7 +1011,7 @@
                 border: 1px solid rgba(166,125,43,0.32);
                 box-shadow: 0 10px 32px rgba(90,60,20,0.14), inset 0 0 0 1px rgba(255,255,255,0.35);
                 cursor: grab;
-                touch-action: none;
+                touch-action: pan-y;   /* sideways = our swipe, up/down still scrolls the page */
                 user-select: none;
                 -webkit-user-select: none;
                 -webkit-user-drag: none;
@@ -1134,7 +1142,7 @@
                 line-height: 1.2;
             }
 
-            #ssRevealVideo {
+            .ss-rv-layer {
                 position: absolute;
                 inset: 0;
                 width: 100%;
@@ -1366,7 +1374,8 @@
             <p class="ss-sd-eyebrow">Mark your calendar</p>
             <h2 class="ss-sd-title">Save the Date</h2>
             <div id="ssRevealWrap">
-                <video id="ssRevealVideo" src="/video/scratch-card.mp4" muted playsinline preload="auto" draggable="false" aria-label="Swipe to unroll the paper and reveal the wedding date"></video>
+                <img id="ssRevealFirst" class="ss-rv-layer" src="/image/sd/f00.webp" alt="" draggable="false"/>
+                <canvas id="ssRevealCanvas" class="ss-rv-layer" width="720" height="480" role="img" aria-label="Swipe to unroll the paper and reveal the wedding date"></canvas>
                 <!-- masked: revealed by the swipe with the sharp edge -->
                 <div class="ss-sd-under">
                     <div class="ss-sd-full">24 JAN 2027</div>
@@ -1401,12 +1410,13 @@
             (function() {
                 var section = document.getElementById('ssSaveDate');
                 var wrap = document.getElementById('ssRevealWrap');
-                var video = document.getElementById('ssRevealVideo');
+                var canvas = document.getElementById('ssRevealCanvas');
+                var ctx = canvas && canvas.getContext ? canvas.getContext('2d') : null;
                 var under = wrap.querySelector('.ss-sd-under');
                 var extras = wrap.querySelector('.ss-sd-extras');
                 var hint = document.getElementById('ssRevealHint');
                 var btn = document.getElementById('ssRevealBtn');
-                if (!section || !wrap || !video) return;
+                if (!section || !wrap || !canvas || !ctx) return;
 
                 /* =============================================================
                    REVEAL TUNING — everything adjustable lives here.
@@ -1483,7 +1493,7 @@
                    false when you're happy.
                    ============================================================= */
                 var CONFIG = {
-                    VIDEO_IN:      0.00,
+                    VIDEO_IN:      0.00,   /* slice of the 65 stills the swipe plays through */
                     VIDEO_OUT:     1.00,
 
                     /* [progress, edge%] keyframes — the reveal's timing map.
@@ -1515,12 +1525,12 @@
                     PETAL_MIN:     8,
                     PETAL_MAX:     16,
 
-                    DRAG_SPAN:     0.90,
-                    DRAG_MIN_PX:   220,
-                    THRESHOLD:     0.90,
+                    DRAG_SPAN:     0.60,   /* easier: ~60% of the card width for a full reveal */
+                    DRAG_MIN_PX:   170,
+                    THRESHOLD:     0.50,   /* let go past half-way and it finishes itself */
                     SNAP_MS:       380,
                     SNAP_EXTRA:    260,
-                    SKIP_AFTER_MS: 15000,
+                    SKIP_AFTER_MS: 5000,
 
                     DEBUG:         false
                 };
@@ -1545,7 +1555,47 @@
                     return petals;
                 }
 
-                var duration = 0;
+                /* the paper-roll film is stored as 65 stills and painted on a canvas:
+                   works in iPhone Low Power Mode / data saver (where <video> will not
+                   preload or play) and scrubs smoothly instead of seeking a video */
+                var FRAME_COUNT = 65;
+                var frames = new Array(FRAME_COUNT);
+                var shownFrame = -1;
+                function frameSrc(i) { return '/image/sd/f' + (i < 10 ? '0' : '') + i + '.webp'; }
+                function drawFrame(idx) {
+                    /* nearest frame that has arrived, so a slow network never leaves a hole */
+                    for (var d = 0; d < FRAME_COUNT; d++) {
+                        var a = frames[idx - d], b = frames[idx + d];
+                        var im = a || b;
+                        if (im) {
+                            var j = a ? idx - d : idx + d;
+                            if (j === shownFrame) return;
+                            shownFrame = j;
+                            ctx.drawImage(im, 0, 0, canvas.width, canvas.height);
+                            return;
+                        }
+                    }
+                }
+                function frameIndexAt(p) {
+                    var f = CONFIG.VIDEO_IN + (CONFIG.VIDEO_OUT - CONFIG.VIDEO_IN) * p;
+                    return Math.max(0, Math.min(FRAME_COUNT - 1, Math.round(f * (FRAME_COUNT - 1))));
+                }
+                function loadFrames() {
+                    var next = 0, active = 0;
+                    function pump() {
+                        while (active < 6 && next < FRAME_COUNT) {
+                            (function(i) {
+                                active++;
+                                var im = new Image();
+                                im.onload = function() { frames[i] = im; active--; shownFrame = -1; drawFrame(frameIndexAt(progress)); pump(); };
+                                im.onerror = function() { active--; pump(); };
+                                im.src = frameSrc(i);
+                            })(next++);
+                        }
+                    }
+                    pump();
+                }
+
                 var progress = 0;          /* 0..1 accumulated scrub position */
                 var revealed = false;
                 var started = false;
@@ -1555,6 +1605,7 @@
                 var startProgress = 0;
                 var dragDistance = 300;
                 var scrubRaf = null;
+                var dir = 0, moved = false, downAt = 0;
                 var completeRaf = null;
 
                 /* the reveal is deliberately NOT persisted — every visit starts the
@@ -1594,11 +1645,7 @@
                 function applyProgress(p) {
                     progress = clamp01(p);
 
-                    /* scrub only the slice of the clip where the roll actually moves */
-                    if (duration) {
-                        var span = CONFIG.VIDEO_OUT - CONFIG.VIDEO_IN;
-                        video.currentTime = (CONFIG.VIDEO_IN + span * progress) * duration;
-                    }
+                    drawFrame(frameIndexAt(progress));
 
                     var edge = dateEdgeAt(progress);
                     if (under) under.style.setProperty('--ss-edge', edge + '%');
@@ -1633,7 +1680,7 @@
                     console.log('progress', p.toFixed(3),
                                 '| roll', rollEdgeAt(p).toFixed(1) + '%',
                                 '| mask', edge.toFixed(1) + '%',
-                                '| video', (video.currentTime || 0).toFixed(2) + 's');
+                                '| frame', frameIndexAt(p));
                 }
 
                 function measure() {
@@ -1641,35 +1688,13 @@
                     dragDistance = Math.max(CONFIG.DRAG_MIN_PX, r.width * CONFIG.DRAG_SPAN);
                 }
 
-                function onMeta() {
-                    duration = video.duration || 0;
+                function init() {
                     measure();
-
-                    /* rest on the configured first frame of the roll's travel,
-                       not necessarily the very start of the clip */
-                    var startAt = CONFIG.VIDEO_IN * duration;
-
-                    if (revealed) {
-                        video.currentTime = CONFIG.VIDEO_OUT * duration;
-                        return;
-                    }
-                    /* prime: force one frame to paint, then park at the start */
-                    var p = video.play();
-                    if (p && p.then) {
-                        p.then(function() {
-                            video.pause();
-                            video.currentTime = startAt;
-                        }).catch(function() {
-                            video.currentTime = startAt;
-                        });
-                    } else {
-                        video.pause();
-                        video.currentTime = startAt;
-                    }
-                    applyProgress(0);
+                    loadFrames();
+                    applyProgress(revealed ? 1 : 0);
                 }
-
-                video.addEventListener('loadedmetadata', onMeta);
+                if (document.readyState === 'complete') init();
+                else window.addEventListener('load', init);
 
                 var rt;
                 window.addEventListener('resize', function() {
@@ -1687,18 +1712,21 @@
                     wrap.classList.add('ss-dragging');
                     startX = e.clientX;
                     startProgress = progress;
+                    dir = 0; moved = false; downAt = Date.now();
                     if (!started) {
                         started = true;
                         section.classList.add('ss-started');
                     }
-                    video.pause();
                 }
 
                 function move(e) {
                     if (!dragging || revealed) return;
                     if (e.cancelable) e.preventDefault();
                     var dx = e.clientX - startX;
-                    var p = startProgress + dx / dragDistance;
+                    if (Math.abs(dx) > 8) moved = true;
+                    /* either direction works: the first sideways move decides it */
+                    if (!dir && Math.abs(dx) > 6) dir = dx > 0 ? 1 : -1;
+                    var p = startProgress + (dir || 1) * dx / dragDistance;
                     if (scrubRaf) cancelAnimationFrame(scrubRaf);
                     scrubRaf = requestAnimationFrame(function() { applyProgress(p); });
                 }
@@ -1708,7 +1736,14 @@
                     dragging = false;
                     wrap.classList.remove('ss-dragging');
                     try { wrap.releasePointerCapture(pointerId); } catch (err) {}
-                    if (!revealed && progress >= CONFIG.THRESHOLD) {
+                    if (revealed) return;
+                    /* a plain tap on the card also opens it */
+                    if (e && e.type === 'pointerup' && !moved && Date.now() - downAt < 600) {
+                        progress = Math.max(progress, 0.05);
+                        complete();
+                        return;
+                    }
+                    if (progress >= CONFIG.THRESHOLD) {
                         complete();
                     }
                 }
@@ -1747,6 +1782,7 @@
                     started = true;
                     section.classList.add('ss-started');
                     section.classList.add('ss-revealed');
+                    drawFrame(FRAME_COUNT - 1);
                     if (under) under.style.setProperty('--ss-edge', '100%');
                     if (extras) extras.style.setProperty('--extras', '1');
                     /* window-scoped only, so it dies with the page load */
