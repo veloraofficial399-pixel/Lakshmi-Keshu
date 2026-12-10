@@ -3217,27 +3217,34 @@
                     io.observe(stage);
                 }
 
-                /* ---------- auto-advance: Wedding <-> Reception move by themselves ----------
-                   runs only while the section is on screen, and backs off for a few
-                   seconds whenever a guest swipes, taps or uses the keys */
-                var AUTO_MS = 4500, PAUSE_MS = 7000;
-                var onScreen = false, lastTouch = 0;
-                function touched() { lastTouch = Date.now(); }
-                ['pointerdown', 'touchstart', 'mousedown', 'keydown', 'wheel'].forEach(function(evt) {
-                    stage.addEventListener(evt, touched, { passive: true });
+                /* ---------- auto-advance: Ladies <-> Gentlemen, 2 seconds each, looping ----------
+                   runs while the section is on screen. Only a deliberate swipe or tap
+                   holds it briefly; scrolling the page past it does not. */
+                var SHOW_MS = 2000, HOLD_MS = 3000;
+                var onScreen = false, shownAt = Date.now(), heldUntil = 0, downX = null;
+                function hold() { heldUntil = Date.now() + HOLD_MS; }
+                stage.addEventListener('pointerdown', function(e) { downX = e.clientX; });
+                stage.addEventListener('pointerup', function(e) {
+                    if (downX !== null && Math.abs(e.clientX - downX) > 30) hold();
+                    downX = null;
                 });
-                [prevBtn, nextBtn].forEach(function(b) { if (b) b.addEventListener('click', touched); });
-                dots.addEventListener('click', touched);
+                stage.addEventListener('keydown', hold);
+                [prevBtn, nextBtn].forEach(function(b) { if (b) b.addEventListener('click', hold); });
+                dots.addEventListener('click', hold);
                 if ('IntersectionObserver' in window) {
-                    new IntersectionObserver(function(entries) { onScreen = entries[0].isIntersecting; }, { threshold: 0.4 }).observe(stage);
+                    new IntersectionObserver(function(entries) { onScreen = entries[0].isIntersecting; }, { threshold: 0.25 }).observe(stage);
                 } else { onScreen = true; }
-                if (!reduceMotion) {
-                    setInterval(function() {
-                        if (!onScreen || dragging || document.hidden) return;
-                        if (Date.now() - lastTouch < PAUSE_MS) return;
-                        go(1);
-                    }, AUTO_MS);
-                }
+                setInterval(function() {
+                    var now = Date.now();
+                    if (!onScreen || dragging || document.hidden || now < heldUntil) {
+                        /* after a pause the current picture still gets its full turn */
+                        if (!onScreen || dragging || document.hidden) shownAt = now;
+                        return;
+                    }
+                    if (now - shownAt < SHOW_MS) return;
+                    shownAt = now;
+                    go(1);
+                }, 100);
             })();
         </script>
 
