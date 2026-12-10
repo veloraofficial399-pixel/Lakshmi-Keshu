@@ -3673,10 +3673,33 @@
                     /* Replies go to the couple on WhatsApp. Set RSVP_PHONE (country code + number, digits only). */
                     var RSVP_PHONE = '919746154464';
                     var ENDPOINT = '';
-                    var msg = 'RSVP \u2014 Lakshmi & Keshu\'s wedding (24 January 2027)\nName: ' + reply.name +
-                              '\nAttending: ' + (accepting ? 'Yes' : 'No') +
-                              (accepting ? '\nGuests (including me): ' + reply.guests : '');
-                    if (RSVP_PHONE) { try { window.open('https://wa.me/' + RSVP_PHONE + '?text=' + encodeURIComponent(msg), '_blank'); } catch (e) {} }
+                    /* WhatsApp styling: *bold*, _italic_ */
+                    var RULE = '━━━━━━━━━━━━━━';
+                    var lines = ['✨ *WEDDING RSVP* ✨', '*Lakshmi  &  Keshu*', RULE, '', 'Dear Lakshmi & Keshu,', ''];
+                    if (accepting) {
+                        var n = parseInt(reply.guests, 10) || 1;
+                        lines.push('With great joy, I accept your invitation. I can\'t wait to celebrate with you! 🤍', '',
+                            '👤 *Name:*  ' + reply.name,
+                            '✅ *Attending:*  Joyfully, yes',
+                            '👥 *Guests:*  ' + n + (n === 1 ? ' (just me)' : ' (including me)'), '',
+                            '💍 *Wedding*',
+                            'Sunday, 24 January 2027',
+                            'Galaxy Auditorium, Guruvayoor', '',
+                            '🥂 *Reception*',
+                            'Monday, 25 January 2027',
+                            'The Lakeview Square, Ponnani', '',
+                            RULE,
+                            '_Wishing you both a lifetime of love and happiness_ 🌸');
+                    } else {
+                        lines.push('Thank you so much for your lovely invitation. I\'m truly sorry that I won\'t be able to join you. 🤍', '',
+                            '👤 *Name:*  ' + reply.name,
+                            '💌 *Attending:*  Regretfully, no', '',
+                            RULE,
+                            '_My heartfelt blessings are with you both, today and always_ 🌸');
+                    }
+                    var msg = lines.join('\n');
+                    /* api.whatsapp.com keeps the emojis intact (wa.me can garble them) */
+                    if (RSVP_PHONE) { try { window.open('https://api.whatsapp.com/send?phone=' + RSVP_PHONE + '&text=' + encodeURIComponent(msg), '_blank'); } catch (e) {} }
 
                     var finish = function() {
                         section.classList.add('is-sent');
